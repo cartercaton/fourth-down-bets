@@ -216,7 +216,7 @@ tbl = pd.DataFrame({
     "Value per $100": (view.ev * 100).round(2),
     "Verdict": view.ev.map(tag),
     "🤖 Model": view.model,
-    "Books compared": view.n_books,
+    "Books compared": [f"{n}" + ("" if same else " · nearby numbers") for n, same in zip(view.n_books, view.same_number)],
     "Price as of": view.fetched_at.map(lambda t: odds_api.ago(t) if pd.notna(t) else "—"),
 })
 st.dataframe(tbl, hide_index=True, width="stretch", column_config={
@@ -270,8 +270,10 @@ with st.expander("📘 How to read this"):
   paying more than the rest of the market thinks it should.
 - Most bets come out slightly negative; that's the book's built-in cut. A positive number usually means
   {titles[book]} is slow to move its line or is shading it on purpose, so check injuries and news first.
-- Only lines at the **same number** are compared (for example, Over 47.5 vs. Over 47.5), and the chosen book
-  is left out of its own fair price.
+- **Nearby numbers:** books often post slightly different lines (Over 252.5 here, 254.5 there). Each book's
+  line and price show where it expects the player or game to land; those are averaged and used to price
+  {titles[book]}'s exact number. Rows marked "nearby numbers" used that adjustment. The chosen book is
+  always left out of its own fair price.
 """)
 st.caption("Prices are snapshots, not live: always confirm the line in your sportsbook's app before betting. "
            "This is a price comparison, not a prediction, and small edges take hundreds of bets to show up.")

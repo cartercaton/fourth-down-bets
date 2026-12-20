@@ -10,7 +10,7 @@ from core.injuries import fetch_sleeper_players
 from core.teams import ABBR_TO_FULL
 
 CT = ZoneInfo("America/Chicago")
-CODE_VERSION = 3  # keep in step with fresh.py
+CODE_VERSION = 4  # keep in step with fresh.py
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
