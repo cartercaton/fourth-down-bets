@@ -1,0 +1,132 @@
+import pandas as pd
+import streamlit as st
+
+import fresh
+fresh.ensure()
+import app_data as D
+from core import board, odds_api, value
+from core.odds_math import fmt_american, to_american
+from core.teams import FULL_TO_ABBR
+
+st.set_page_config(page_title="Best Bets · Fourth Down Bets", page_icon="⭐", layout="wide")
+st.title("⭐ Best bets on your sportsbook")
+st.markdown("Pick the book you bet at. Every bet it offers is compared with the **fair price from all the other "
+            "books** (their cut removed), and the best values are listed first.")
+
+lines, events, src, season, wk = D.lines()
+D.source_banner(src)
+if not src["live"] or lines.empty or lines.book.nunique() < 3:
+    st.warning("This needs live odds from several sportsbooks. Add `ODDS_API_KEY` to the app's Secrets, then reload.",
+               icon="🔑")
+    D.sidebar_footer()
+    st.stop()
+
+# ---------- choose the book ----------
+titles = lines.drop_duplicates("book").set_index("book").book_title.sort_values()
+saved = [b for b in st.session_state.get(D.MY_BOOKS, []) if b in titles.index]
+qp = st.query_params.get("book", "")
+default = qp if qp in titles.index else (saved[0] if saved else titles.index[0])
+c1, c2, c3 = st.columns([2, 3, 2])
+book = c1.selectbox("Your sportsbook", list(titles.index), index=list(titles.index).index(default),
+                    format_func=titles.get)
+st.query_params["book"] = book
+kinds = c2.multiselect("Bet types", ["Moneyline", "Spread", "Total", "Player prop"],
+                       default=["Moneyline", "Spread", "Total", "Player prop"])
+min_books = c3.slider("Compare against at least … other books", 2, max(2, lines.book.nunique() - 1), 3)
+
+# ---------- build offers: game lines + any props already loaded (no credits spent here) ----------
+offers = [value.offers_from_lines(lines)]
+games = lines.drop_duplicates("event_id")
+props_loaded = 0
+for g in games.itertuples():
+    cached, _ = odds_api.cached_props(g.event_id)
+    if cached is None:
+        continue
+    props_loaded += 1
+    game = f"{FULL_TO_ABBR.get(g.away, g.away)} @ {FULL_TO_ABBR.get(g.home, g.home)}"
+    offers.append(value.offers_from_props(odds_api.props_table(cached), g.event_id, game, g.commence_time))
+offers = pd.concat([o for o in offers if len(o)], ignore_index=True)
+
+ranked = value.rank(offers, book, min_books)
+if len(ranked):
+    ranked = ranked[ranked.kind.isin(kinds)]
+
+if "Player prop" in kinds and props_loaded < len(games):
+    st.caption(f"🎯 Props are included for **{props_loaded} of {len(games)}** games. Load the rest on the "
+               "**Player Props** page (\"Load props for all games\") to rank them here too.")
+
+if ranked.empty:
+    st.info(f"No bets at {titles[book]} could be compared with at least {min_books} other books. "
+            "Try lowering the slider.")
+    D.sidebar_footer()
+    st.stop()
+
+# model second opinion on moneylines
+model_week, _, _ = D.model_view()
+mw = model_week.set_index("game_id") if len(model_week) else pd.DataFrame()
+matched = board.match_games(events, D.schedule())
+
+
+def model_pct(r):
+    if r.kind != "Moneyline" or r.event_id not in matched:
+        return None
+    gid = matched[r.event_id].game_id
+    if gid not in mw.index or pd.isna(mw.loc[gid, "model_prob"]):
+        return None
+    p = float(mw.loc[gid, "model_prob"])
+    return p if r.side == "home" else 1 - p
+
+
+ranked["model"] = [model_pct(r) for r in ranked.itertuples()]
+
+# ---------- summary ----------
+pos = ranked[ranked.ev > 0]
+m1, m2, m3 = st.columns(3)
+m1.metric(f"Bets compared at {titles[book]}", len(ranked))
+m2.metric("Priced better than fair", len(pos))
+m3.metric("Average value", f"{ranked.ev.mean():+.1%}", help="Typical bet value at this book. Usually negative: that's the book's cut.")
+
+show_all = st.toggle("Show every bet (not just the top 25)")
+view = ranked if show_all else ranked.head(25)
+
+
+def tag(ev):
+    return "🟢 Better than fair" if ev > 0.01 else ("🟡 About fair" if ev > -0.01 else "⚪ Below fair")
+
+
+tbl = pd.DataFrame({
+    "Game": view.game,
+    "Kickoff": view.kickoff.dt.tz_convert(D.CT).dt.strftime("%a %I:%M %p"),
+    "Type": view.kind,
+    "Bet": view.bet,
+    "Price": view.price.map(fmt_american),
+    "Fair odds": view.fair_prob.map(lambda p: fmt_american(to_american(p))),
+    "Fair chance": view.fair_prob,
+    "Needs to hit": view.breakeven,
+    "Value per $100": (view.ev * 100).round(2),
+    "Verdict": view.ev.map(tag),
+    "🤖 Model": view.model,
+    "Books compared": view.n_books,
+})
+st.dataframe(tbl, hide_index=True, width="stretch", column_config={
+    "Fair chance": st.column_config.NumberColumn(format="percent"),
+    "Needs to hit": st.column_config.NumberColumn(format="percent"),
+    "🤖 Model": st.column_config.NumberColumn(format="percent", help="Our model's win chance (moneylines only)"),
+    "Value per $100": st.column_config.NumberColumn(format="$%+.2f",
+                                                    help="Expected profit per $100 if the other books' fair price is right"),
+})
+
+with st.expander("📘 How to read this"):
+    st.markdown(f"""
+- **Fair chance:** what the other books, averaged with their cut removed, think the chance is.
+- **Needs to hit:** how often the bet must win to break even at {titles[book]}'s price.
+- **Value per $100:** expected profit per $100 if the fair chance is right. Positive means {titles[book]} is
+  paying more than the rest of the market thinks it should.
+- Most bets come out slightly negative; that's the book's built-in cut. A positive number usually means
+  {titles[book]} is slow to move its line or is shading it on purpose, so check injuries and news first.
+- Only lines at the **same number** are compared (for example, Over 47.5 vs. Over 47.5), and the chosen book
+  is left out of its own fair price.
+""")
+st.caption("This is a price comparison, not a prediction. The market can be wrong, and small edges take hundreds "
+           "of bets to show up.")
+D.sidebar_footer()

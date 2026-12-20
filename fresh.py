@@ -6,7 +6,7 @@ import sys
 
 CODE_VERSION = 2
 MODULES = ["core.odds_math", "core.teams", "core.odds_api", "core.nflverse", "core.weather", "core.injuries",
-           "core.second_opinion", "core.board", "core.tracker", "app_data"]
+           "core.second_opinion", "core.board", "core.value", "core.tracker", "app_data"]
 
 
 def ensure():
