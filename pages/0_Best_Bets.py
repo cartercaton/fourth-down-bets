@@ -21,6 +21,17 @@ if not src["live"] or lines.empty or lines.book.nunique() < 3:
     D.sidebar_footer()
     st.stop()
 
+# only games that haven't kicked off: cached pregame prices aren't bettable once a game starts
+started = lines.commence_time <= pd.Timestamp.now(tz="UTC")
+if started.any():
+    n_started = lines.loc[started, "event_id"].nunique()
+    lines = lines[~started]
+    st.caption(f"{n_started} game{'s' if n_started != 1 else ''} already under way {'are' if n_started != 1 else 'is'} hidden.")
+if lines.empty:
+    st.info("Every game this week has kicked off. Check back when next week's lines are posted.")
+    D.sidebar_footer()
+    st.stop()
+
 # ---------- choose the book ----------
 titles = lines.drop_duplicates("book").set_index("book").book_title.sort_values()
 saved = [b for b in st.session_state.get(D.MY_BOOKS, []) if b in titles.index]
