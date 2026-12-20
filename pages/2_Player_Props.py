@@ -23,7 +23,48 @@ if not src["live"]:
     D.sidebar_footer()
     st.stop()
 
+my_books = D.book_picker(lines)
 games = lines.drop_duplicates("event_id").sort_values("commence_time")
+
+# ---------- load every game's props at once ----------
+missing = [e for e in games.event_id if odds_api.cached_props(e)[0] is None]
+per_game = len(odds_api.PROP_MARKETS)
+if missing:
+    c = odds_api.credits()
+    left = c.get("remaining") if c else None
+    cost = per_game * len(missing)
+    with st.container(border=True):
+        st.markdown(f"**{len(games) - len(missing)} of {len(games)} games have props loaded.** Loading the other "
+                    f"{len(missing)} uses up to **{cost} credits** ({per_game} per game; games with no props posted "
+                    f"yet are free). Loaded props are saved for everyone for 12 hours."
+                    + (f" You have **{left}** credits left this month." if left is not None else ""))
+        if left is not None and left - cost < odds_api.PROP_RESERVE:
+            st.caption(f"⚠️ Not enough credits for every game. It will load games in kickoff order and stop with "
+                       f"{odds_api.PROP_RESERVE} credits left so game lines keep working.")
+        if st.button(f"Load props for all {len(missing)} games", type="primary"):
+            bar = st.progress(0.0, text="Fetching props…")
+            done, skipped, stopped = 0, 0, None
+            for i, e in enumerate(missing):
+                try:
+                    odds_api.props(e)
+                    done += 1
+                except odds_api.OddsAPIError as err:
+                    msg = str(err)
+                    if any(w in msg for w in ("credits left", "No Odds API key", "rejected (401)", "(429)")):
+                        stopped = msg  # out of budget or bad key: stop
+                        break
+                    skipped += 1  # one game failed: keep going
+                except Exception:
+                    skipped += 1
+                bar.progress((i + 1) / len(missing), text=f"Fetched {i + 1} of {len(missing)} games…")
+            if stopped or skipped:
+                st.session_state["props_msg"] = (f"Loaded props for {done} game{'s' if done != 1 else ''}."
+                                                 + (f" Skipped {skipped} the sportsbooks didn't return." if skipped else "")
+                                                 + (f" Stopped early: {stopped}" if stopped else ""))
+            st.rerun()
+if st.session_state.get("props_msg"):
+    st.warning(st.session_state.pop("props_msg"))
+
 labels = {r.event_id: f"{r.away} @ {r.home} · {r.commence_time.tz_convert(D.CT):%a %I:%M %p} CT" for r in games.itertuples()}
 ev = st.selectbox("Game", list(labels), format_func=labels.get)
 g = games[games.event_id == ev].iloc[0]
@@ -52,9 +93,17 @@ if pt.empty:
     st.warning("No sportsbook has posted props for this game yet. They usually appear a few days before kickoff.")
     D.sidebar_footer()
     st.stop()
-st.caption(f"Props updated {odds_api.ago(at)} · {pt.book.nunique()} sportsbooks")
+st.caption(f"Props updated {odds_api.ago(at)} · {pt.book.nunique()} sportsbooks"
+           + (f" · best prices from your {len(my_books)} book{'s' if len(my_books) != 1 else ''}" if my_books else ""))
 
-best = board.best_props(pt)
+best = board.best_props(pt, my_books)
+if my_books:
+    best = best[best.books > 0]
+    if best.empty:
+        st.warning("None of your books have posted props for this game yet. Clear your book picks in the sidebar "
+                   "to see every book.")
+        D.sidebar_footer()
+        st.stop()
 market_names = {k: v[0] for k, v in odds_api.PROP_MARKETS.items() if k in set(best.market)}
 mk = st.radio("Prop type", list(market_names), format_func=market_names.get, horizontal=True)
 stat_col = odds_api.PROP_MARKETS[mk][1]

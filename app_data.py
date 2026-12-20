@@ -93,6 +93,37 @@ def model_view():
     return week, status, info
 
 
+MY_BOOKS = "my_books"  # survives page switches (widget keys don't)
+
+
+def book_picker(lines):
+    """Sidebar picker for the sportsbooks the user can bet at. Returns a list of book keys, or None for all."""
+    if lines.empty or lines.book.nunique() < 2:
+        return None
+    titles = lines.drop_duplicates("book").set_index("book").book_title.sort_values()
+    keys = list(titles.index)
+    if MY_BOOKS not in st.session_state:  # first load: take them from the link (?books=draftkings,fanduel)
+        qp = st.query_params.get("books", "")
+        st.session_state[MY_BOOKS] = [b for b in qp.split(",") if b in keys]
+    if "_books_w" not in st.session_state:
+        st.session_state["_books_w"] = [b for b in st.session_state[MY_BOOKS] if b in keys]
+
+    def _save():
+        st.session_state[MY_BOOKS] = st.session_state["_books_w"]
+        if st.session_state["_books_w"]:
+            st.query_params["books"] = ",".join(st.session_state["_books_w"])
+        elif "books" in st.query_params:
+            del st.query_params["books"]
+
+    st.sidebar.header("My sportsbooks")
+    st.sidebar.multiselect("Books you bet at", keys, key="_books_w", on_change=_save, format_func=titles.get,
+                           placeholder="All books")
+    picked = st.session_state["_books_w"]
+    st.sidebar.caption("Best prices come only from these books. Leave empty to compare all "
+                       f"{len(keys)}. Fair win % always uses every book. Bookmark the page to keep your picks.")
+    return picked or None
+
+
 def source_banner(src):
     if src["live"]:
         c = odds_api.credits()

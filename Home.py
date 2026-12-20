@@ -19,6 +19,7 @@ if lines.empty:
     D.sidebar_footer()
     st.stop()
 
+my_books = D.book_picker(lines)
 sched = D.schedule()
 matched = board.match_games(events, sched)
 model_week, inj_status, inj_info = D.model_view()
@@ -40,7 +41,7 @@ sort = st.sidebar.radio("Sort by", ["Kickoff", "Closest games", "Biggest favorit
 
 cards = []
 for ev_id in lines.event_id.unique():
-    s = board.game_summary(lines, ev_id)
+    s = board.game_summary(lines, ev_id, my_books)
     row = matched.get(ev_id)
     if row is None and ev_id.startswith("nfl_"):
         m = sched[sched.game_id == ev_id[4:]]
@@ -75,7 +76,8 @@ for i, c in enumerate(cards):
     with cols[i % 2]:
         with st.container(border=True):
             st.markdown(f"#### {c['away_abbr']} @ {c['home_abbr']}")
-            st.caption(f"{ko:%a %b %d · %I:%M %p} CT · {c['books']} book{'s' if c['books'] != 1 else ''}")
+            nb = f"{c['books']} of your books" if my_books else f"{c['books']} book{'s' if c['books'] != 1 else ''}"
+            st.caption(f"{ko:%a %b %d · %I:%M %p} CT · {nb}")
             st.markdown(
                 f"| | {c['away_abbr']} | {c['home_abbr']} |\n|---|---|---|\n"
                 f"| Moneyline | {offer(c['ml_away'], 'ml')} | {offer(c['ml_home'], 'ml')} |\n"

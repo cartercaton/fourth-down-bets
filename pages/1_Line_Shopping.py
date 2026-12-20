@@ -8,7 +8,8 @@ from core.odds_math import fmt_american, implied_prob
 
 st.set_page_config(page_title="Line Shopping · Fourth Down Bets", page_icon="🛒", layout="wide")
 st.title("🛒 Line shopping")
-st.markdown("Every sportsbook's prices for one game, side by side. **Green = the best price on the board.**")
+st.markdown("Every sportsbook's prices for one game, side by side. **Green = the best price** "
+            "(among your books, if you picked any in the sidebar).")
 
 lines, events, src, season, wk = D.lines()
 D.source_banner(src)
@@ -17,10 +18,14 @@ if lines.empty:
     D.sidebar_footer()
     st.stop()
 
+my_books = D.book_picker(lines)
 games = lines.drop_duplicates("event_id").sort_values("commence_time")
 labels = {r.event_id: f"{r.away} @ {r.home} · {r.commence_time.tz_convert(D.CT):%a %I:%M %p} CT" for r in games.itertuples()}
 ev = st.selectbox("Game", list(labels), format_func=labels.get)
-grid, home, away = board.book_grid(lines, ev)
+grid, home, away = board.book_grid(board.mine(lines, my_books), ev) if len(board.mine(lines[lines.event_id == ev], my_books)) \
+    else board.book_grid(lines, ev)
+if my_books and not len(board.mine(lines[lines.event_id == ev], my_books)):
+    st.warning("None of your books have odds for this game yet, so every book is shown.")
 from core.teams import FULL_TO_ABBR
 home, away = FULL_TO_ABBR.get(home, home), FULL_TO_ABBR.get(away, away)
 
@@ -76,7 +81,7 @@ st.dataframe(show.style.apply(style, axis=None), hide_index=True, width="stretch
 st.caption("Spreads and totals: a better number beats a better price (for example, +3.5 beats +3). "
            "Book's cut = how much extra the book builds into its moneyline; lower is better for you.")
 
-s = board.game_summary(lines, ev)
+s = board.game_summary(lines, ev, my_books)
 st.markdown("### Why shopping matters")
 if s["ml_home"] and len(grid) > 1:
     worst = grid.ml_home.dropna().map(dec).idxmin()
