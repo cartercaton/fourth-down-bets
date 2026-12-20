@@ -49,10 +49,17 @@ min_books = c3.slider("Compare against at least … other books", 2, max(2, line
 
 # ---------- refresh props that have gone stale (books move and pull props all the time) ----------
 games = lines.drop_duplicates("event_id").sort_values("commence_time")
-STALE_MIN = 30
 now = time.time()
+
+
+def stale_after(kickoff):
+    """Props move fastest in the last few hours (inactives, late scratches), so refresh sooner then."""
+    return 10 if (kickoff.timestamp() - now) < 3 * 3600 else 60
+
+
 stale = [g.event_id for g in games.itertuples()
-         if (at := odds_api.cached_props(g.event_id)[1]) is not None and now - at > STALE_MIN * 60]
+         if (at := odds_api.cached_props(g.event_id)[1]) is not None and now - at > stale_after(g.commence_time) * 60]
+STALE_MIN = min((stale_after(g.commence_time) for g in games.itertuples() if g.event_id in stale), default=10)
 if stale and "Player prop" in kinds:
     per_game = len(odds_api.PROP_MARKETS)
     oldest = max(now - odds_api.cached_props(e)[1] for e in stale) / 60

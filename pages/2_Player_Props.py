@@ -101,7 +101,7 @@ pc1, pc2 = st.columns([4, 1])
 pc1.caption(f"Props updated {odds_api.ago(at)} · {pt.book.nunique()} sportsbooks"
             + (f" · best prices from your {len(my_books)} book{'s' if len(my_books) != 1 else ''}" if my_books else "")
             + " · books change and pull props often, so confirm in your sportsbook before betting")
-if time.time() - at > 30 * 60 and pc2.button(f"🔄 Refresh ({len(odds_api.PROP_MARKETS)} credits)", width="stretch"):
+if time.time() - at > (10 if g.commence_time.timestamp() - time.time() < 3 * 3600 else 60) * 60 and pc2.button(f"🔄 Refresh ({len(odds_api.PROP_MARKETS)} credits)", width="stretch"):
     try:
         odds_api.props(ev, force=True)
     except odds_api.OddsAPIError as e:
