@@ -39,12 +39,16 @@ titles = lines.drop_duplicates("book").set_index("book").book_title.sort_values(
 saved = [b for b in st.session_state.get(D.MY_BOOKS, []) if b in titles.index]
 qp = st.query_params.get("book", "")
 default = qp if qp in titles.index else (saved[0] if saved else titles.index[0])
-c1, c2, c3 = st.columns([2, 3, 2])
+c1, c3 = st.columns([3, 2])
 book = c1.selectbox("Your sportsbook", list(titles.index), index=list(titles.index).index(default),
                     format_func=titles.get)
 st.query_params["book"] = book
-kinds = c2.multiselect("Bet types", ["Moneyline", "Spread", "Total", "Player prop"],
-                       default=["Moneyline", "Spread", "Total", "Player prop"])
+GAME_TYPES = ["Moneyline", "Spread", "Total"]
+PROP_TYPES = {v[0]: k for k, v in odds_api.PROP_MARKETS.items() if k != "player_anytime_td"}  # name -> market key
+ALL_TYPES = GAME_TYPES + list(PROP_TYPES)
+kinds = st.multiselect("Bet types", ALL_TYPES, default=ALL_TYPES, key="bb_types",
+                       help="Anytime TD isn't listed: books only post 'Yes', so there's no fair price to compare.")
+want_props = any(k in PROP_TYPES for k in kinds)
 min_books = c3.slider("Compare against at least … other books", 2, max(2, lines.book.nunique() - 1), 3)
 
 # ---------- refresh props that have gone stale (books move and pull props all the time) ----------
@@ -60,7 +64,7 @@ def stale_after(kickoff):
 stale = [g.event_id for g in games.itertuples()
          if (at := odds_api.cached_props(g.event_id)[1]) is not None and now - at > stale_after(g.commence_time) * 60]
 STALE_MIN = min((stale_after(g.commence_time) for g in games.itertuples() if g.event_id in stale), default=10)
-if stale and "Player prop" in kinds:
+if stale and want_props:
     per_game = len(odds_api.PROP_MARKETS)
     oldest = max(now - odds_api.cached_props(e)[1] for e in stale) / 60
     r1, r2 = st.columns([3, 1])
@@ -112,9 +116,12 @@ except Exception:
 
 ranked = value.rank(offers, book, min_books)
 if len(ranked):
-    ranked = ranked[ranked.kind.isin(kinds)]
+    MARKET_NAME = {v: k for k, v in PROP_TYPES.items()}
+    ranked["type"] = [MARKET_NAME.get(k[1], "Other prop") if kd == "Player prop" else kd
+                      for kd, k in zip(ranked.kind, ranked.line_key)]
+    ranked = ranked[ranked.type.isin(kinds)]
 
-if "Player prop" in kinds and props_loaded < len(games):
+if want_props and props_loaded < len(games):
     st.caption(f"🎯 Props are included for **{props_loaded} of {len(games)}** games. Load the rest on the "
                "**Player Props** page (\"Load props for all games\") to rank them here too.")
 
@@ -198,7 +205,7 @@ def tag(ev):
 tbl = pd.DataFrame({
     "Game": view.game,
     "Kickoff": view.kickoff.dt.tz_convert(D.CT).dt.strftime("%a %I:%M %p"),
-    "Type": view.kind,
+    "Type": view.type,
     "Bet": view.bet,
     "Price": view.price.map(fmt_american),
     "Fair odds": view.fair_prob.map(lambda p: fmt_american(to_american(p))),
@@ -228,14 +235,18 @@ st.dataframe(tbl, hide_index=True, width="stretch", column_config={
 # ---------- top picks per prop type ----------
 props_ranked = ranked[ranked.kind == "Player prop"]
 if len(props_ranked):
-    st.markdown(f"### Top 3 by prop type at {titles[book]} · {sort_by.split(' ', 1)[1]}")
+    st.markdown(f"### Top 3 per prop type at {titles[book]} · {sort_by.split(' ', 1)[1]}")
     slate = st.radio("Games", ["All upcoming", "Next kickoff slot only"], horizontal=True, key="bb_slate")
     if slate == "Next kickoff slot only":
         props_ranked = props_ranked[props_ranked.kickoff == props_ranked.kickoff.min()]
-    cols = st.columns(3)
-    for col, (unit, title) in zip(cols, [("pass yds", "🎯 Passing yards"), ("rush yds", "🏃 Rushing yards"),
-                                         ("rec yds", "🙌 Receiving yards")]):
-        top = props_ranked[props_ranked.bet.str.contains(unit, regex=False)].head(3)
+    ICONS = {"Passing yards": "🎯", "Passing TDs": "🏈", "Rushing yards": "🏃", "Receptions": "🧤",
+             "Receiving yards": "🙌"}
+    shown = [t for t in PROP_TYPES if t in kinds]
+    cols = st.columns(min(3, len(shown)))
+    for i, ptype in enumerate(shown):
+        col, title = cols[i % len(cols)], f"{ICONS.get(ptype, '•')} {ptype}"
+        unit = value.PROP_UNITS[PROP_TYPES[ptype]]
+        top = props_ranked[props_ranked.type == ptype].head(3)
         with col.container(border=True):
             st.markdown(f"**{title}**")
             if top.empty:
