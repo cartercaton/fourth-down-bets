@@ -120,6 +120,15 @@ if len(ranked):
     ranked["type"] = [MARKET_NAME.get(k[1], "Other prop") if kd == "Player prop" else kd
                       for kd, k in zip(ranked.kind, ranked.line_key)]
     ranked = ranked[ranked.type.isin(kinds)]
+    first_ko = ranked.kickoff.min()
+    slot_label = f"Next kickoff slot ({first_ko.tz_convert(D.CT):%a %I:%M %p} CT)"
+    game_opts = ["All upcoming games", slot_label] + list(dict.fromkeys(
+        ranked.sort_values("kickoff").game + " · " + ranked.sort_values("kickoff").kickoff.dt.tz_convert(D.CT).dt.strftime("%a %I:%M %p")))
+    which = st.selectbox("Games", game_opts, key="bb_games")
+    if which == slot_label:
+        ranked = ranked[ranked.kickoff == first_ko]
+    elif which != "All upcoming games":
+        ranked = ranked[ranked.game == which.split(" · ")[0]]
 
 if want_props and props_loaded < len(games):
     st.caption(f"🎯 Props are included for **{props_loaded} of {len(games)}** games. Load the rest on the "
@@ -194,6 +203,32 @@ m1.metric(f"Bets compared at {titles[book]}", len(ranked))
 m2.metric("Priced better than fair", len(pos))
 m3.metric("Average value", f"{ranked.ev.mean():+.1%}", help="Typical bet value at this book. Usually negative: that's the book's cut.")
 
+# ---------- top 10 across every game and line ----------
+def card(r):
+    extra = []
+    if not pd.isna(r.hit_l10):
+        extra.append(f"L10 {r.hit_l10:.0%}")
+    if r.model is not None and not pd.isna(r.model):
+        extra.append(f"🤖 model {r.model:.0%}")
+    return (f"**{r.bet}** {fmt_american(r.price)}  \n"
+            f"Hits {r.fair_prob:.0%} (fair {fmt_american(to_american(r.fair_prob))}) · "
+            f"{'+' if r.ev >= 0 else '−'}${abs(r.ev) * 100:.2f} per $100" + ("".join(" · " + e for e in extra)) + "  \n"
+            f"<span style='opacity:.7'>{r.type} · {r.game} · {r.kickoff.tz_convert(D.CT):%a %I:%M %p}</span>")
+
+
+st.markdown(f"### 🏆 Top 10 picks at {titles[book]} · {sort_by.split(' ', 1)[1]}")
+top10 = ranked[ranked.ev > 0].head(10)
+if top10.empty:
+    st.caption("Nothing here is priced better than fair right now. The table below shows the closest bets.")
+else:
+    st.caption("Every game and line ranked together, priced better than fair only. "
+               "Confirm each price in your sportsbook before betting.")
+    tcols = st.columns(2)
+    for i, r in enumerate(top10.itertuples()):
+        with tcols[i % 2].container(border=True):
+            st.markdown(f"**#{i + 1}** · " + card(r), unsafe_allow_html=True)
+
+st.markdown("### Every bet")
 show_all = st.toggle("Show every bet (not just the top 25)")
 view = ranked if show_all else ranked.head(25)
 
@@ -236,9 +271,6 @@ st.dataframe(tbl, hide_index=True, width="stretch", column_config={
 props_ranked = ranked[ranked.kind == "Player prop"]
 if len(props_ranked):
     st.markdown(f"### Top 3 per prop type at {titles[book]} · {sort_by.split(' ', 1)[1]}")
-    slate = st.radio("Games", ["All upcoming", "Next kickoff slot only"], horizontal=True, key="bb_slate")
-    if slate == "Next kickoff slot only":
-        props_ranked = props_ranked[props_ranked.kickoff == props_ranked.kickoff.min()]
     ICONS = {"Passing yards": "🎯", "Passing TDs": "🏈", "Rushing yards": "🏃", "Receptions": "🧤",
              "Receiving yards": "🙌"}
     shown = [t for t in PROP_TYPES if t in kinds]
