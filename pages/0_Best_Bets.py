@@ -1,3 +1,5 @@
+import time
+
 import pandas as pd
 import streamlit as st
 
@@ -45,18 +47,61 @@ kinds = c2.multiselect("Bet types", ["Moneyline", "Spread", "Total", "Player pro
                        default=["Moneyline", "Spread", "Total", "Player prop"])
 min_books = c3.slider("Compare against at least … other books", 2, max(2, lines.book.nunique() - 1), 3)
 
-# ---------- build offers: game lines + any props already loaded (no credits spent here) ----------
-offers = [value.offers_from_lines(lines)]
-games = lines.drop_duplicates("event_id")
+# ---------- refresh props that have gone stale (books move and pull props all the time) ----------
+games = lines.drop_duplicates("event_id").sort_values("commence_time")
+STALE_MIN = 30
+now = time.time()
+stale = [g.event_id for g in games.itertuples()
+         if (at := odds_api.cached_props(g.event_id)[1]) is not None and now - at > STALE_MIN * 60]
+if stale and "Player prop" in kinds:
+    per_game = len(odds_api.PROP_MARKETS)
+    oldest = max(now - odds_api.cached_props(e)[1] for e in stale) / 60
+    r1, r2 = st.columns([3, 1])
+    r1.caption(f"🕒 Prop prices for **{len(stale)}** game{'s' if len(stale) != 1 else ''} are over {STALE_MIN} minutes "
+               f"old (oldest {oldest:.0f} min). Books change or pull props often, especially near kickoff and after "
+               f"inactives. Refreshing costs up to {per_game * len(stale)} credits.")
+    if r2.button("🔄 Refresh props", width="stretch"):
+        bar = st.progress(0.0, text="Refreshing props…")
+        for i, e in enumerate(stale):
+            try:
+                odds_api.props(e, force=True)
+            except odds_api.OddsAPIError as err:
+                if any(w in str(err) for w in ("credits left", "No Odds API key", "rejected (401)", "(429)")):
+                    st.session_state["bb_msg"] = f"Stopped refreshing: {err}"
+                    break
+            except Exception:
+                pass
+            bar.progress((i + 1) / len(stale))
+        st.rerun()
+if st.session_state.get("bb_msg"):
+    st.warning(st.session_state.pop("bb_msg"))
+
+# ---------- build offers: game lines + any props already loaded ----------
+offers = [value.offers_from_lines(lines, src.get("fetched"))]
 props_loaded = 0
 for g in games.itertuples():
-    cached, _ = odds_api.cached_props(g.event_id)
+    cached, at = odds_api.cached_props(g.event_id)
     if cached is None:
         continue
     props_loaded += 1
     game = f"{FULL_TO_ABBR.get(g.away, g.away)} @ {FULL_TO_ABBR.get(g.home, g.home)}"
-    offers.append(value.offers_from_props(odds_api.props_table(cached), g.event_id, game, g.commence_time))
+    offers.append(value.offers_from_props(odds_api.props_table(cached), g.event_id, game, g.commence_time, at))
 offers = pd.concat([o for o in offers if len(o)], ignore_index=True)
+
+# ---------- players who aren't expected to play (Sleeper) ----------
+hidden_players = []
+try:
+    from core.injuries import sleeper_table
+    from core.nflverse import norm_name
+    sl = sleeper_table(D.sleeper_players(D.today()))
+    out_names = set(sl[sl.status.isin(["Out", "Doubtful", "IR", "PUP", "Sus"])].name_norm)
+    q_names = set(sl[sl.status == "Questionable"].name_norm)
+    pn = offers.player.map(lambda x: norm_name(x) if isinstance(x, str) else "")
+    hidden_players = sorted(offers.loc[pn.isin(out_names), "player"].unique())
+    offers = offers[~pn.isin(out_names)].copy()
+    offers.loc[pn[offers.index].isin(q_names), "bet"] += " ⚠️ Q"
+except Exception:
+    pass
 
 ranked = value.rank(offers, book, min_books)
 if len(ranked):
@@ -65,6 +110,10 @@ if len(ranked):
 if "Player prop" in kinds and props_loaded < len(games):
     st.caption(f"🎯 Props are included for **{props_loaded} of {len(games)}** games. Load the rest on the "
                "**Player Props** page (\"Load props for all games\") to rank them here too.")
+
+if hidden_players:
+    st.caption("🩺 Hidden because Sleeper lists them Out, Doubtful or on IR: " + ", ".join(hidden_players[:12])
+               + ("…" if len(hidden_players) > 12 else "") + ". ⚠️ Q = questionable.")
 
 if ranked.empty:
     st.info(f"No bets at {titles[book]} could be compared with at least {min_books} other books. "
@@ -118,6 +167,7 @@ tbl = pd.DataFrame({
     "Verdict": view.ev.map(tag),
     "🤖 Model": view.model,
     "Books compared": view.n_books,
+    "Price as of": view.fetched_at.map(lambda t: odds_api.ago(t) if pd.notna(t) else "—"),
 })
 st.dataframe(tbl, hide_index=True, width="stretch", column_config={
     "Fair chance": st.column_config.NumberColumn(format="percent"),
@@ -138,6 +188,6 @@ with st.expander("📘 How to read this"):
 - Only lines at the **same number** are compared (for example, Over 47.5 vs. Over 47.5), and the chosen book
   is left out of its own fair price.
 """)
-st.caption("This is a price comparison, not a prediction. The market can be wrong, and small edges take hundreds "
-           "of bets to show up.")
+st.caption("Prices are snapshots, not live: always confirm the line in your sportsbook's app before betting. "
+           "This is a price comparison, not a prediction, and small edges take hundreds of bets to show up.")
 D.sidebar_footer()

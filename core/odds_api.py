@@ -142,10 +142,10 @@ def cached_props(event_id):
     return (blob["data"], blob["fetched_at"]) if blob else (None, None)
 
 
-def props(event_id, markets=tuple(PROP_MARKETS)):
-    """Player props for one game. Cached 12 hours; refuses to dip into the credit reserve."""
+def props(event_id, markets=tuple(PROP_MARKETS), force=False):
+    """Player props for one game. Cached 12 hours (force=True re-fetches); refuses to dip into the credit reserve."""
     data, at = cached_props(event_id)
-    if data is not None:
+    if data is not None and not force:
         return data, at
     c = credits()
     if c and c.get("remaining") is not None and c["remaining"] - len(markets) < PROP_RESERVE:
@@ -181,7 +181,8 @@ def props_table(event):
             for oc in mk.get("outcomes", []):
                 rows.append({"book": bk["key"], "book_title": bk["title"], "market": mk["key"],
                              "player": oc.get("description"), "side": oc["name"], "price": oc["price"],
-                             "point": oc.get("point")})
+                             "point": oc.get("point"),
+                             "last_update": mk.get("last_update") or bk.get("last_update")})
     return pd.DataFrame(rows)
 
 

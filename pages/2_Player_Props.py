@@ -1,3 +1,5 @@
+import time
+
 import altair as alt
 import numpy as np
 import pandas as pd
@@ -95,8 +97,16 @@ if pt.empty:
     st.warning("No sportsbook has posted props for this game yet. They usually appear a few days before kickoff.")
     D.sidebar_footer()
     st.stop()
-st.caption(f"Props updated {odds_api.ago(at)} · {pt.book.nunique()} sportsbooks"
-           + (f" · best prices from your {len(my_books)} book{'s' if len(my_books) != 1 else ''}" if my_books else ""))
+pc1, pc2 = st.columns([4, 1])
+pc1.caption(f"Props updated {odds_api.ago(at)} · {pt.book.nunique()} sportsbooks"
+            + (f" · best prices from your {len(my_books)} book{'s' if len(my_books) != 1 else ''}" if my_books else "")
+            + " · books change and pull props often, so confirm in your sportsbook before betting")
+if time.time() - at > 30 * 60 and pc2.button(f"🔄 Refresh ({len(odds_api.PROP_MARKETS)} credits)", width="stretch"):
+    try:
+        odds_api.props(ev, force=True)
+    except odds_api.OddsAPIError as e:
+        st.session_state["props_msg"] = str(e)
+    st.rerun()
 
 best = board.best_props(pt, my_books)
 if my_books:

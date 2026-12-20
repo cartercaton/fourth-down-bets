@@ -14,7 +14,7 @@ PROP_UNITS = {"player_pass_yds": "pass yds", "player_rush_yds": "rush yds", "pla
               "player_receptions": "receptions", "player_pass_tds": "pass TDs", "player_anytime_td": "anytime TD"}
 
 
-def offers_from_lines(lines):
+def offers_from_lines(lines, fetched_at=None):
     """One row per offer: event, line_key (what makes two prices comparable), side, label, book, price."""
     rows = []
     for r in lines.itertuples():
@@ -32,18 +32,20 @@ def offers_from_lines(lines):
         else:
             continue
         rows.append({"event_id": r.event_id, "game": game, "kickoff": r.commence_time, "kind": kind,
+                     "player": None, "fetched_at": fetched_at,
                      "line_key": key, "side": side, "bet": label, "book": r.book, "book_title": r.book_title,
                      "price": r.price})
     return pd.DataFrame(rows)
 
 
-def offers_from_props(pt, event_id, game, kickoff):
+def offers_from_props(pt, event_id, game, kickoff, fetched_at=None):
     rows = []
     for r in pt.itertuples():
         if r.side not in ("Over", "Under") or pd.isna(r.point):
             continue  # Yes-only props (anytime TD) have no other side, so the cut can't be removed
         unit = PROP_UNITS.get(r.market, r.market)
         rows.append({"event_id": event_id, "game": game, "kickoff": kickoff, "kind": "Player prop",
+                     "player": r.player, "fetched_at": fetched_at,
                      "line_key": ("prop", r.market, r.player, r.point), "side": r.side,
                      "bet": f"{r.player} {r.side} {r.point:g} {unit}", "book": r.book, "book_title": r.book_title,
                      "price": r.price})
