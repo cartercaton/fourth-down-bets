@@ -3,6 +3,8 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+import fresh
+fresh.ensure()
 import app_data as D
 from core import board, odds_api
 from core.nflverse import norm_name, player_log, prop_trend

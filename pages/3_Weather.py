@@ -1,6 +1,8 @@
 import pandas as pd
 import streamlit as st
 
+import fresh
+fresh.ensure()
 import app_data as D
 from core import board
 
