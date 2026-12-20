@@ -184,6 +184,28 @@ st.dataframe(tbl, hide_index=True, width="stretch", column_config={
                                                     help="Expected profit per $100 if the other books' fair price is right"),
 })
 
+# ---------- top picks per prop type ----------
+props_ranked = ranked[ranked.kind == "Player prop"]
+if len(props_ranked):
+    st.markdown(f"### Top 3 by prop type at {titles[book]}")
+    slate = st.radio("Games", ["All upcoming", "Next kickoff slot only"], horizontal=True, key="bb_slate")
+    if slate == "Next kickoff slot only":
+        props_ranked = props_ranked[props_ranked.kickoff == props_ranked.kickoff.min()]
+    cols = st.columns(3)
+    for col, (unit, title) in zip(cols, [("pass yds", "🎯 Passing yards"), ("rush yds", "🏃 Rushing yards"),
+                                         ("rec yds", "🙌 Receiving yards")]):
+        top = props_ranked[props_ranked.bet.str.contains(unit, regex=False)].head(3)
+        with col.container(border=True):
+            st.markdown(f"**{title}**")
+            if top.empty:
+                st.caption("No props to compare yet.")
+            for r in top.itertuples():
+                st.markdown(f"**{r.bet.replace(' ' + unit, '')}** {fmt_american(r.price)}  \n"
+                            f"Fair {fmt_american(to_american(r.fair_prob))} · "
+                            f"{'+' if r.ev >= 0 else '−'}${abs(r.ev) * 100:.2f} per $100  \n"
+                            f"<span style='opacity:.7'>{r.game} · {r.kickoff.tz_convert(D.CT):%a %I:%M %p}</span>",
+                            unsafe_allow_html=True)
+
 with st.expander("📘 How to read this"):
     st.markdown(f"""
 - **Fair chance:** what the other books, averaged with their cut removed, think the chance is.
