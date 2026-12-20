@@ -146,6 +146,40 @@ def model_pct(r):
 
 ranked["model"] = [model_pct(r) for r in ranked.itertuples()]
 
+# Balanced score (0-100): half value, half chance of hitting, each as a percentile among the bets shown.
+# Works whether bets are above or below fair (unlike Kelly, which punishes favorites when everything costs a bit).
+ranked["balanced"] = 50 * ranked.ev.rank(pct=True) + 50 * ranked.fair_prob.rank(pct=True)
+
+
+def _hit_rates(df):
+    """Player props: how often this side hit in the player's last 10 games."""
+    out = pd.Series(float("nan"), index=df.index)
+    pr = df[df.kind == "Player prop"]
+    if pr.empty:
+        return out
+    try:
+        from core.nflverse import player_log, prop_trend
+        stats = D.player_stats(season)
+    except Exception:
+        return out
+    for r in pr.itertuples():
+        stat = odds_api.PROP_MARKETS.get(r.line_key[1], (None, None))[1]
+        if stat is None or stat not in stats.columns:
+            continue
+        tr = prop_trend(player_log(stats, r.player, r.game.split(" @ ")), stat, r.line_key[3])
+        if tr["games"] >= 3 and not pd.isna(tr["over_rate"]):
+            out[r.Index] = tr["over_rate"] if r.side == "Over" else 1 - tr["over_rate"]
+    return out
+
+
+ranked["hit_l10"] = _hit_rates(ranked)
+
+SORTS = {"⚖️ Balanced (value + chance)": "balanced", "💰 Best value": "ev", "🎯 Most likely to hit": "fair_prob"}
+sort_by = st.radio("Rank by", list(SORTS), horizontal=True, key="bb_sort",
+                   help="Balanced = half how good the price is, half how likely it is to hit (each ranked 0-100 "
+                        "against the other bets shown).")
+ranked = ranked.sort_values([SORTS[sort_by], "ev"], ascending=False)
+
 # ---------- summary ----------
 pos = ranked[ranked.ev > 0]
 m1, m2, m3 = st.columns(3)
@@ -169,6 +203,8 @@ tbl = pd.DataFrame({
     "Price": view.price.map(fmt_american),
     "Fair odds": view.fair_prob.map(lambda p: fmt_american(to_american(p))),
     "Fair chance": view.fair_prob,
+    "Hit rate (last 10)": view.hit_l10,
+    "Balanced score": view.balanced.round(0),
     "Needs to hit": view.breakeven,
     "Value per $100": (view.ev * 100).round(2),
     "Verdict": view.ev.map(tag),
@@ -178,6 +214,11 @@ tbl = pd.DataFrame({
 })
 st.dataframe(tbl, hide_index=True, width="stretch", column_config={
     "Fair chance": st.column_config.NumberColumn(format="percent"),
+    "Hit rate (last 10)": st.column_config.NumberColumn(format="percent",
+                                                        help="Player props: how often this side hit in his last 10 games"),
+    "Balanced score": st.column_config.ProgressColumn(
+        min_value=0, max_value=100, format="%d",
+        help="Half value, half chance of hitting, each ranked against the other bets shown. Higher is better."),
     "Needs to hit": st.column_config.NumberColumn(format="percent"),
     "🤖 Model": st.column_config.NumberColumn(format="percent", help="Our model's win chance (moneylines only)"),
     "Value per $100": st.column_config.NumberColumn(format="$%+.2f",
@@ -187,7 +228,7 @@ st.dataframe(tbl, hide_index=True, width="stretch", column_config={
 # ---------- top picks per prop type ----------
 props_ranked = ranked[ranked.kind == "Player prop"]
 if len(props_ranked):
-    st.markdown(f"### Top 3 by prop type at {titles[book]}")
+    st.markdown(f"### Top 3 by prop type at {titles[book]} · {sort_by.split(' ', 1)[1]}")
     slate = st.radio("Games", ["All upcoming", "Next kickoff slot only"], horizontal=True, key="bb_slate")
     if slate == "Next kickoff slot only":
         props_ranked = props_ranked[props_ranked.kickoff == props_ranked.kickoff.min()]
@@ -201,8 +242,9 @@ if len(props_ranked):
                 st.caption("No props to compare yet.")
             for r in top.itertuples():
                 st.markdown(f"**{r.bet.replace(' ' + unit, '')}** {fmt_american(r.price)}  \n"
-                            f"Fair {fmt_american(to_american(r.fair_prob))} · "
-                            f"{'+' if r.ev >= 0 else '−'}${abs(r.ev) * 100:.2f} per $100  \n"
+                            f"Hits {r.fair_prob:.0%} (fair {fmt_american(to_american(r.fair_prob))}) · "
+                            f"{'+' if r.ev >= 0 else '−'}${abs(r.ev) * 100:.2f} per $100"
+                            + (f" · L10 {r.hit_l10:.0%}" if not pd.isna(r.hit_l10) else "") + "  \n"
                             f"<span style='opacity:.7'>{r.game} · {r.kickoff.tz_convert(D.CT):%a %I:%M %p}</span>",
                             unsafe_allow_html=True)
 
@@ -210,6 +252,9 @@ with st.expander("📘 How to read this"):
     st.markdown(f"""
 - **Fair chance:** what the other books, averaged with their cut removed, think the chance is.
 - **Needs to hit:** how often the bet must win to break even at {titles[book]}'s price.
+- **Balanced score (0-100):** half how good the price is, half how likely the bet is to hit, each ranked
+  against the other bets shown. It favors near-fair bets that hit often over long shots.
+- **Hit rate (last 10):** for player props, how often this side hit in the player's last 10 games.
 - **Value per $100:** expected profit per $100 if the fair chance is right. Positive means {titles[book]} is
   paying more than the rest of the market thinks it should.
 - Most bets come out slightly negative; that's the book's built-in cut. A positive number usually means
